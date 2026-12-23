@@ -1,4 +1,4 @@
-# Pomodoro
+# latomafit
 
 A full-screen Pomodoro planner and timer for your terminal. Tell it how much free time you have, and it works out how many pomodoros fit.
 
@@ -15,13 +15,13 @@ A full-screen Pomodoro planner and timer for your terminal. Tell it how much fre
 - Change settings while the timer is running
 - Study summary when you finish or stop
 - English and Japanese UI
-- Settings saved to `pomodoro.json`
+- Settings saved to `latomafit.json`
 - No external libraries (Windows, and POSIX systems such as Linux)
 
 ## Build
 
 ```sh
-gcc -std=c99 -O2 -Wall -Wextra -o pomodoro pomodoro.c
+gcc -std=c99 -O2 -Wall -Wextra -o latomafit latomafit.c
 ```
 
 On Windows, use MSYS2 UCRT64.
@@ -45,7 +45,7 @@ On Windows, use MSYS2 UCRT64.
 
 ## Settings file
 
-`pomodoro.json` is read from and written to the current folder. It is saved when you start a timer, press `w`, or quit.
+`latomafit.json` is read from and written to the current folder. It is saved when you start a timer, press `w`, or quit.
 
 ```json
 {
@@ -61,7 +61,7 @@ On Windows, use MSYS2 UCRT64.
 
 ## Checking the release exe
 
-Compare the output of `certutil -hashfile pomodoro.exe SHA256` with the hash in the release notes.
+Compare the output of `certutil -hashfile latomafit.exe SHA256` with the hash in the release notes.
 
 ## License
 

@@ -13,9 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: gcc -std=c99 -O2 -Wall -Wextra -Werror -o pomodoro pomodoro.c
+      - run: gcc -std=c99 -O2 -Wall -Wextra -Werror -o latomafit latomafit.c
 
   windows:
+    needs: linux # release only if the Linux build passes
     runs-on: windows-latest
     permissions:
       contents: write # needed to create a release
@@ -28,12 +29,12 @@ jobs:
         with:
           msystem: UCRT64
           install: mingw-w64-ucrt-x86_64-gcc
-      - run: gcc -std=c99 -O2 -Wall -Wextra -Werror -o pomodoro pomodoro.c
+      - run: gcc -std=c99 -O2 -Wall -Wextra -Werror -o latomafit latomafit.c
       - name: Create release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $hash = (Get-FileHash pomodoro.exe -Algorithm SHA256).Hash.ToLower()
-          gh release create $env:GITHUB_REF_NAME pomodoro.exe --title $env:GITHUB_REF_NAME --notes "SHA-256 (pomodoro.exe): $hash" --generate-notes
+          $hash = (Get-FileHash latomafit.exe -Algorithm SHA256).Hash.ToLower()
+          gh release create $env:GITHUB_REF_NAME latomafit.exe --title $env:GITHUB_REF_NAME --notes "SHA-256 (latomafit.exe): $hash" --generate-notes

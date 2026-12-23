@@ -29,7 +29,7 @@
 #define MAX_CYCLES 500
 #define MAX_PHASES (MAX_CYCLES * 2)
 #define BAR_WIDTH 40
-#define SETTINGS_FILE "pomodoro.json"
+#define SETTINGS_FILE "latomafit.json"
 
 /* UI text: T("English", "Japanese") picks one by the current language. */
 #define T(en, ja) (g_ja ? (ja) : (en))
@@ -582,7 +582,7 @@ static void draw_setup(App *a, int editing)
     if (a->plan_scroll < 0) a->plan_scroll = 0;
 
     frame_begin();
-    out("\x1b[1m %s\x1b[0m    %02d:%02d:%02d", editing ? T("Change settings (timer stopped)", "設定の変更 (タイマー停止中)") : T("Pomodoro Planner & Timer", "ポモドーロ 計算機・実行機"), tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    out("\x1b[1m %s\x1b[0m    %02d:%02d:%02d", editing ? T("Change settings (timer stopped)", "設定の変更 (タイマー停止中)") : T("latomafit - Pomodoro Planner & Timer", "latomafit - ポモドーロ 計算機・実行機"), tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
     eol();
     out_rule();
     eol();

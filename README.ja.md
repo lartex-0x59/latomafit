@@ -1,4 +1,4 @@
-# Pomodoro
+# latomafit
 
 [English README](README.md)
 
@@ -14,7 +14,7 @@
 - 実行中は進捗バー・残り時間・終了予定時刻・完了ポモドーロ数を表示
 - 実行中の設定変更(`s`)、日本語・英語の切り替え(`g`)
 - 終了・中断時に勉強時間を表示
-- 設定を `pomodoro.json` に保存(`w`、開始時、終了時。現在のフォルダを使用)
+- 設定を `latomafit.json` に保存(`w`、開始時、終了時。現在のフォルダを使用)
 - Windows / POSIX(Linux, macOS)両対応
 
 ## 操作方法
@@ -33,14 +33,14 @@
 MSYS2 UCRT64 (Windows) または gcc のある環境で:
 
 ```sh
-gcc -std=c99 -O2 -Wall -Wextra -o pomodoro pomodoro.c
+gcc -std=c99 -O2 -Wall -Wextra -o latomafit latomafit.c
 ```
 
 外部ライブラリへの依存はなく、Windows標準API / 標準Cランタイムのみを使用しています。
 
 ## 配布exeについて
 
-`certutil -hashfile pomodoro.exe SHA256` の結果を、リリースノートのハッシュと照合してください。
+`certutil -hashfile latomafit.exe SHA256` の結果を、リリースノートのハッシュと照合してください。
 
 ## ライセンス
 
