@@ -1,48 +1,68 @@
 # Pomodoro
 
-ターミナル上で動くフルスクリーンのポモドーロタイマー・計算機です。作業時間・休憩時間・回数をその場で調整しながら、計画と実行を1つのアプリで行えます。
+A full-screen Pomodoro planner and timer for your terminal. Tell it how much free time you have, and it works out how many pomodoros fit.
 
-## 特徴
+[日本語版 README](README.ja.md)
 
-- 作業時間・短い休憩・長い休憩・長い休憩の間隔・回数をその場で調整可能
-- 「空き時間から算出」機能:使える時間(分 または HH:MM)を入力すると、収まる最大回数を自動計算
-- 自動モード(フェーズが自動で切り替わる)と手動モード(Enterで次へ進む)を選択可能
-- 実行中は進捗バー・残り時間・終了予定時刻・完了ポモドーロ数を表示
-- Windows / POSIX(Linux, macOS)両対応
+![Demo (1-minute phases, sped up)](docs/demo.gif)
 
-## 操作方法
+## Features
 
-設定画面:
-- `Up/Down` 項目選択 `Left/Right` 値を変更 `-/+` 5刻みで変更
-- `e` 数値を直接入力 `t` 空き時間から回数を算出
-- `Enter` 開始 `q` 終了
+- Adjust work time, breaks, long-break interval and the number of pomodoros
+- Fit to free time: enter minutes or an end time (HH:MM)
+- Automatic or manual phase change
+- Big countdown, progress bar and expected end time
+- Change settings while the timer is running
+- Study summary when you finish or stop
+- English and Japanese UI
+- Settings saved to `pomodoro.json`
+- No external libraries (Windows, and POSIX systems such as Linux)
 
-実行画面:
-- `Space` 一時停止/再開 `n` スキップ `r` このフェーズをやり直し
-- `Enter` 次のフェーズへ(手動モード時) `q` 設定画面に戻る
-
-## ビルド方法
-
-MSYS2 UCRT64 (Windows) または gcc のある環境で:
+## Build
 
 ```sh
 gcc -std=c99 -O2 -Wall -Wextra -o pomodoro pomodoro.c
 ```
 
-外部ライブラリへの依存はなく、Windows標準API / 標準Cランタイムのみを使用しています。
+On Windows, use MSYS2 UCRT64.
 
-## 配布exeについて
+## Keys
 
-Releasesで配布しているexeは上記コマンドでソースから直接ビルドしたものです。改ざんされていないか確認したい場合は、以下のSHA-256ハッシュと照合してください。
+| Screen | Key | Action |
+|---|---|---|
+| Setup | `Up` / `Down` | Select an item |
+| Setup | `Left` / `Right`, `-` / `+` | Change by 1, or by 5 |
+| Setup | `e` | Type a value |
+| Setup | `t` | Fit to free time |
+| Setup | `Enter` | Start (or apply changes) |
+| Timer | `Space` | Pause or resume |
+| Timer | `n` / `r` | Skip or restart the phase |
+| Timer | `Enter` | Next phase (manual mode) |
+| Timer | `s` | Change settings (timer stops meanwhile) |
+| Both | `g` | Switch language |
+| Setup | `w` | Save settings |
+| Both | `q` | Quit or go back |
 
-```sh
-certutil -hashfile pomodoro.exe SHA256
+## Settings file
+
+`pomodoro.json` is read from and written to the current folder. It is saved when you start a timer, press `w`, or quit.
+
+```json
+{
+  "work": 25,
+  "short_break": 5,
+  "long_break": 15,
+  "cycles": 4,
+  "long_every": 4,
+  "manual": false,
+  "language": "en"
+}
 ```
 
-| ファイル | SHA-256 |
-|---|---|
-| pomodoro.exe | `689492f0d832d75eecc8e43ef9a471b585e21f37b4ae1e28bdace3783de3028c` |
+## Checking the release exe
 
-## ライセンス
+Compare the output of `certutil -hashfile pomodoro.exe SHA256` with the hash in the release notes.
 
-MIT License ([LICENSE](LICENSE) を参照)
+## License
+
+MIT License (see [LICENSE](LICENSE))

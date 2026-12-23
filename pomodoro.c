@@ -29,6 +29,10 @@
 #define MAX_CYCLES 500
 #define MAX_PHASES (MAX_CYCLES * 2)
 #define BAR_WIDTH 40
+#define SETTINGS_FILE "pomodoro.json"
+
+/* UI text: T("English", "Japanese") picks one by the current language. */
+#define T(en, ja) (g_ja ? (ja) : (en))
 
 typedef enum { PH_WORK, PH_SHORT, PH_LONG } PhaseKind;
 
@@ -61,6 +65,8 @@ enum {
 };
 
 static volatile sig_atomic_t g_quit = 0;
+static int g_ja = 0;     /* 1: Japanese UI */
+static int g_in_alt = 0; /* 1: alternate screen is active */
 
 /* ---------- platform layer ---------- */
 
@@ -217,8 +223,11 @@ static void ring(void)
 
 static void term_leave(void)
 {
-    fputs("\x1b[0m\x1b[?25h\x1b[?1049l", stdout);
-    fflush(stdout);
+    if (g_in_alt) {
+        fputs("\x1b[0m\x1b[?25h\x1b[?1049l", stdout);
+        fflush(stdout);
+        g_in_alt = 0;
+    }
 #ifdef _WIN32
     if (g_used_stty) {
         system("stty icanon echo 2>nul");
@@ -258,6 +267,7 @@ static void term_enter(void)
     }
 #endif
     atexit(term_leave);
+    g_in_alt = 1;
     fputs("\x1b[?1049h\x1b[?25l\x1b[2J", stdout);
     fflush(stdout);
 }
@@ -343,9 +353,9 @@ static Config default_config(void)
 static const char *kind_name(PhaseKind k)
 {
     switch (k) {
-    case PH_WORK:  return "作業";
-    case PH_SHORT: return "短い休憩";
-    default:       return "長い休憩";
+    case PH_WORK:  return T("Work", "作業");
+    case PH_SHORT: return T("Short break", "短い休憩");
+    default:       return T("Long break", "長い休憩");
     }
 }
 
@@ -399,8 +409,8 @@ static int fit_cycles(const Config *c, int avail)
 
 static void fmt_duration(char *buf, size_t size, int minutes)
 {
-    if (minutes >= 60) snprintf(buf, size, "%d時間%02d分", minutes / 60, minutes % 60);
-    else snprintf(buf, size, "%d分", minutes);
+    if (minutes >= 60) snprintf(buf, size, T("%dh %02dm", "%d時間%02d分"), minutes / 60, minutes % 60);
+    else snprintf(buf, size, T("%d min", "%d分"), minutes);
 }
 
 static void fmt_clock(char *buf, size_t size, time_t t)
@@ -465,7 +475,84 @@ typedef struct {
     int input_active;
     int input_kind; /* 0: edit selected field, 1: available time */
     char input_buf[16];
+    int sum_done;        /* completed pomodoros in this session */
+    long long sum_ms;    /* work time in this session */
 } App;
+
+/* ---------- settings file (flat JSON) ---------- */
+
+/* Returns the text after "key": or NULL. */
+static const char *json_value(const char *js, const char *key)
+{
+    char pat[32];
+    const char *p;
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    p = strstr(js, pat);
+    if (!p) return NULL;
+    p += strlen(pat);
+    while (isspace((unsigned char)*p)) p++;
+    if (*p++ != ':') return NULL;
+    while (isspace((unsigned char)*p)) p++;
+    return p;
+}
+
+static void json_int(const char *js, const char *key, int max, int *dst)
+{
+    const char *p = json_value(js, key);
+    long v;
+    if (!p) return;
+    v = strtol(p, NULL, 10);
+    if (v >= 1 && v <= max) *dst = (int)v;
+}
+
+static void load_settings(App *a)
+{
+    char js[1024];
+    size_t n;
+    const char *p;
+    FILE *f = fopen(SETTINGS_FILE, "rb");
+    if (!f) return;
+    n = fread(js, 1, sizeof js - 1, f);
+    fclose(f);
+    js[n] = '\0';
+    json_int(js, "work", 999, &a->cfg.work);
+    json_int(js, "short_break", 999, &a->cfg.short_brk);
+    json_int(js, "long_break", 999, &a->cfg.long_brk);
+    json_int(js, "cycles", MAX_CYCLES, &a->cfg.cycles);
+    json_int(js, "long_every", MAX_CYCLES, &a->cfg.long_every);
+    p = json_value(js, "manual");
+    if (p) a->manual = strncmp(p, "true", 4) == 0;
+    p = json_value(js, "language");
+    if (p) g_ja = strncmp(p, "\"ja\"", 4) == 0;
+}
+
+static int save_settings(const App *a)
+{
+    FILE *f = fopen(SETTINGS_FILE, "wb");
+    if (!f) return -1;
+    fprintf(f, "{\n  \"work\": %d,\n  \"short_break\": %d,\n  \"long_break\": %d,\n",
+            a->cfg.work, a->cfg.short_brk, a->cfg.long_brk);
+    fprintf(f, "  \"cycles\": %d,\n  \"long_every\": %d,\n  \"manual\": %s,\n  \"language\": \"%s\"\n}\n",
+            a->cfg.cycles, a->cfg.long_every, a->manual ? "true" : "false", g_ja ? "ja" : "en");
+    return fclose(f) == 0 ? 0 : -1;
+}
+
+static int system_is_japanese(void)
+{
+#ifdef _WIN32
+    return (GetUserDefaultUILanguage() & 0x3FF) == 0x11;
+#else
+    const char *l = getenv("LANG");
+    return l && strncmp(l, "ja", 2) == 0;
+#endif
+}
+
+static void fmt_summary(char *buf, size_t size, int done, long long ms)
+{
+    snprintf(buf, size, T("Great work! Pomodoros: %d, study time: %d min.",
+                          "お疲れさまでした。%d回ポモドーロタイマーを回して、%d分間勉強しました。"),
+             done, (int)(ms / 60000));
+}
 
 static void setting_row(int sel, const char *label, const char *value)
 {
@@ -476,7 +563,7 @@ static void setting_row(int sel, const char *label, const char *value)
     if (sel) out("\x1b[0m");
 }
 
-static void draw_setup(App *a)
+static void draw_setup(App *a, int editing)
 {
     Phase ph[MAX_PHASES];
     int rows, cols, prow, n, maxs, i, work = 0, brk = 0;
@@ -495,27 +582,27 @@ static void draw_setup(App *a)
     if (a->plan_scroll < 0) a->plan_scroll = 0;
 
     frame_begin();
-    out("\x1b[1m ポモドーロ 計算機・実行機\x1b[0m    %02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    out("\x1b[1m %s\x1b[0m    %02d:%02d:%02d", editing ? T("Change settings (timer stopped)", "設定の変更 (タイマー停止中)") : T("Pomodoro Planner & Timer", "ポモドーロ 計算機・実行機"), tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
     eol();
     out_rule();
     eol();
 
-    snprintf(v, sizeof v, "%d 分", c->work);
-    setting_row(a->field == F_WORK, "作業時間", v);
+    snprintf(v, sizeof v, T("%d min", "%d 分"), c->work);
+    setting_row(a->field == F_WORK, T("Work", "作業時間"), v);
     eol();
-    snprintf(v, sizeof v, "%d 分", c->short_brk);
-    setting_row(a->field == F_SHORT, "短い休憩", v);
+    snprintf(v, sizeof v, T("%d min", "%d 分"), c->short_brk);
+    setting_row(a->field == F_SHORT, T("Short break", "短い休憩"), v);
     eol();
-    snprintf(v, sizeof v, "%d 分", c->long_brk);
-    setting_row(a->field == F_LONG, "長い休憩", v);
+    snprintf(v, sizeof v, T("%d min", "%d 分"), c->long_brk);
+    setting_row(a->field == F_LONG, T("Long break", "長い休憩"), v);
     eol();
-    snprintf(v, sizeof v, "%d 回ごと", c->long_every);
-    setting_row(a->field == F_EVERY, "長い休憩の間隔", v);
+    snprintf(v, sizeof v, T("%d pomodoros", "%d 回ごと"), c->long_every);
+    setting_row(a->field == F_EVERY, T("Long break every", "長い休憩の間隔"), v);
     eol();
-    snprintf(v, sizeof v, "%d 回", c->cycles);
-    setting_row(a->field == F_CYCLES, "ポモドーロ回数", v);
+    snprintf(v, sizeof v, T("%d", "%d 回"), c->cycles);
+    setting_row(a->field == F_CYCLES, T("Pomodoros", "ポモドーロ回数"), v);
     eol();
-    setting_row(a->field == F_MANUAL, "フェーズ切替", a->manual ? "手動 (Enterで次へ)" : "自動");
+    setting_row(a->field == F_MANUAL, T("Phase change", "フェーズ切替"), a->manual ? T("Manual (Enter)", "手動 (Enterで次へ)") : T("Auto", "自動"));
     eol();
     eol();
 
@@ -527,7 +614,8 @@ static void draw_setup(App *a)
     fmt_duration(d2, sizeof d2, brk);
     fmt_duration(d3, sizeof d3, work + brk);
     fmt_clock(c1, sizeof c1, now + (time_t)(work + brk) * 60);
-    out("\x1b[1m 計画\x1b[0m  作業 %s / 休憩 %s / 合計 %s / 今開始なら %s 終了", d1, d2, d3, c1);
+    out(T("\x1b[1m Plan\x1b[0m  work %s / break %s / total %s / ends %s",
+          "\x1b[1m 計画\x1b[0m  作業 %s / 休憩 %s / 合計 %s / 今開始なら %s 終了"), d1, d2, d3, c1);
     eol();
 
     {
@@ -541,23 +629,25 @@ static void draw_setup(App *a)
                 fmt_clock(s1, sizeof s1, t);
                 fmt_clock(s2, sizeof s2, e);
                 out("  %3d  %s-%s  \x1b[%sm", k + 1, s1, s2, kind_fg(ph[k].kind));
-                out_pad(kind_name(ph[k].kind), 10);
-                out("\x1b[0m #%-3d %3d分", ph[k].number, ph[k].minutes);
+                out_pad(kind_name(ph[k].kind), 12);
+                out("\x1b[0m #%-3d %3d%s", ph[k].number, ph[k].minutes, T("m", "分"));
                 t = e;
             }
             eol();
         }
     }
-    if (n > prow) out("  (%d-%d / %d フェーズ)", a->plan_scroll + 1, a->plan_scroll + prow < n ? a->plan_scroll + prow : n, n);
+    if (n > prow) out(T("  (%d-%d / %d phases)", "  (%d-%d / %d フェーズ)"), a->plan_scroll + 1, a->plan_scroll + prow < n ? a->plan_scroll + prow : n, n);
     eol();
     out_rule();
     eol();
-    out(" Up/Down 選択   Left/Right 変更   -/+ 5刻み   e 数値入力   t 空き時間から算出");
+    out(T(" Up/Down select  Left/Right change  -/+ by 5  e type  t fit to free time",
+          " Up/Down 選択   Left/Right 変更   -/+ 5刻み   e 数値入力   t 空き時間から算出"));
     eol();
-    out(" PgUp/PgDn 計画スクロール   Enter 開始   q 終了");
+    out(" %s", editing ? T("Enter apply  q cancel  g language  w save", "Enter 反映  q 取消  g 言語  w 保存")
+                   : T("PgUp/PgDn scroll  Enter start  g language  w save  q quit", "PgUp/PgDn 計画スクロール  Enter 開始  g 言語  w 保存  q 終了"));
     eol();
     if (a->input_active) {
-        out(" \x1b[1m%s\x1b[0m %s_", a->input_kind == 0 ? "値:" : "空き時間 (分 または HH:MM):", a->input_buf);
+        out(" \x1b[1m%s\x1b[0m %s_", a->input_kind == 0 ? T("Value:", "値:") : T("Free time (minutes or HH:MM):", "空き時間 (分 または HH:MM):"), a->input_buf);
     } else {
         out(" %s", a->msg);
     }
@@ -600,18 +690,18 @@ static void commit_input(App *a)
         int *p = field_ptr(a, a->field, &min, &max);
         if (!p) return;
         if (parse_int(a->input_buf, min, max, &v) == 0) *p = v;
-        else snprintf(a->msg, sizeof a->msg, "値が不正です (%d-%d)", min, max);
+        else snprintf(a->msg, sizeof a->msg, T("Invalid value (%d-%d)", "値が不正です (%d-%d)"), min, max);
     } else {
         int avail;
         if (parse_avail(a->input_buf, &avail) != 0) {
-            snprintf(a->msg, sizeof a->msg, "入力が不正です (例: 90 または 23:30)");
+            snprintf(a->msg, sizeof a->msg, T("Invalid input (e.g. 90 or 23:30)", "入力が不正です (例: 90 または 23:30)"));
         } else {
             int n = fit_cycles(&a->cfg, avail);
             if (n == 0) {
-                snprintf(a->msg, sizeof a->msg, "空き時間 %d 分では 1 回分 (%d 分) に足りません", avail, a->cfg.work);
+                snprintf(a->msg, sizeof a->msg, T("%d min is too short for one pomodoro (%d min)", "空き時間 %d 分では 1 回分 (%d 分) に足りません"), avail, a->cfg.work);
             } else {
                 a->cfg.cycles = n;
-                snprintf(a->msg, sizeof a->msg, "空き時間 %d 分に収まる最大回数: %d 回に設定しました", avail, n);
+                snprintf(a->msg, sizeof a->msg, T("Free time %d min: set to %d pomodoros", "空き時間 %d 分に収まる最大回数: %d 回に設定しました"), avail, n);
             }
         }
     }
@@ -630,6 +720,7 @@ typedef struct {
     int finished;
     int done;     /* completed pomodoros */
     int manual;
+    long long work_ms; /* real work time in this run */
     char msg[160];
 } Run;
 
@@ -684,12 +775,14 @@ static void draw_run(const Run *r)
 
     frame_begin();
     if (r->finished) {
-        out("\x1b[1m 全フェーズ完了 - お疲れさまでした\x1b[0m");
+        char sum[200];
+        fmt_summary(sum, sizeof sum, r->done, r->work_ms);
+        out("\x1b[1m %s\x1b[0m", sum);
     } else {
         out("\x1b[1m [%d/%d]\x1b[0m \x1b[%sm", r->idx + 1, r->n, kind_fg(p->kind));
         out("%s #%d\x1b[0m", kind_name(p->kind), p->number);
-        if (r->paused) out("  \x1b[93m一時停止中\x1b[0m");
-        if (r->waiting) out("  \x1b[93mフェーズ終了 - Enter で次へ\x1b[0m");
+        if (r->paused) out(T("  \x1b[93mPaused\x1b[0m", "  \x1b[93m一時停止中\x1b[0m"));
+        if (r->waiting) out(T("  \x1b[93mPhase done - press Enter\x1b[0m", "  \x1b[93mフェーズ終了 - Enter で次へ\x1b[0m"));
     }
     eol();
     out_rule();
@@ -706,7 +799,7 @@ static void draw_run(const Run *r)
 
     fmt_clock(clk, sizeof clk, now + rs + (time_t)later * 60);
     fmt_duration(dur, sizeof dur, (rs + 59) / 60 + later);
-    out("   完了ポモドーロ %d / %d    全体の残り %s    終了予定 %s", r->done, r->ph[r->n - 1].number, dur, clk);
+    out(T("   Done %d / %d    Remaining %s    Ends at %s", "   完了ポモドーロ %d / %d    全体の残り %s    終了予定 %s"), r->done, r->ph[r->n - 1].number, dur, clk);
     eol();
     eol();
 
@@ -717,14 +810,15 @@ static void draw_run(const Run *r)
             const Phase *q = &r->ph[i];
             const char *mark = (i < r->idx || ((r->waiting || r->finished) && i == r->idx)) ? "[x]" : (i == r->idx ? "[>]" : "[ ]");
             out("  %s %3d  \x1b[%sm", mark, i + 1, kind_fg(q->kind));
-            out_pad(kind_name(q->kind), 10);
-            out("\x1b[0m #%-3d %3d分", q->number, q->minutes);
+            out_pad(kind_name(q->kind), 12);
+            out("\x1b[0m #%-3d %3d%s", q->number, q->minutes, T("m", "分"));
         }
         eol();
     }
     out_rule();
     eol();
-    out(" Space 一時停止/再開   n スキップ   r このフェーズをやり直し   Enter 次へ   q 設定に戻る");
+    out(T(" Space pause  n skip  r restart  Enter next  s settings  g language  q stop",
+          " Space 停止/再開  n スキップ  r やり直し  Enter 次へ  s 設定  g 言語  q 終了"));
     eol();
     out(" %s", r->msg);
     frame_end();
@@ -739,31 +833,84 @@ static void run_advance(Run *r)
     r->last = now_ms();
 }
 
+/* Rebuilds the plan after a settings change, keeping the current position. */
+static void replan(Run *r, const Config *cfg, int manual)
+{
+    int number = r->ph[r->idx].number;
+    int is_work = r->ph[r->idx].kind == PH_WORK;
+    int i;
+    r->n = build_plan(cfg, r->ph);
+    r->manual = manual;
+    for (i = 0; i < r->n; i++) {
+        if (r->ph[i].number == number && (r->ph[i].kind == PH_WORK) == is_work) {
+            r->idx = i;
+            return;
+        }
+    }
+    /* The current phase no longer exists: the plan is complete. */
+    r->idx = r->n - 1;
+    r->finished = 1;
+}
+
+static int setup_screen(App *a, int editing);
+
+/* Adds this run to the session totals. */
+static void end_run(App *a, const Run *r)
+{
+    a->sum_done += r->done;
+    a->sum_ms += r->work_ms;
+}
+
+/* Shows the result of a stopped run until a key is pressed. */
+static void summary_screen(const Run *r)
+{
+    char sum[200];
+    fmt_summary(sum, sizeof sum, r->done, r->work_ms);
+    frame_begin();
+    out("\x1b[1m %s\x1b[0m", sum);
+    eol();
+    eol();
+    out(T(" Press Enter to return.", " Enter で戻ります。"));
+    frame_end();
+    for (;;) {
+        int k = wait_key(500);
+        if (g_quit) return;
+        if (k == K_CTRL_C) { g_quit = 1; return; }
+        if (k == K_ENTER || k == 'q' || k == K_ESC) return;
+    }
+}
+
 /* Returns 1 when the application should quit, 0 to return to setup. */
-static int run_screen(const Config *cfg, int manual)
+static int run_screen(App *a)
 {
     static Run r;
     memset(&r, 0, sizeof r);
-    r.n = build_plan(cfg, r.ph);
-    r.manual = manual;
+    r.n = build_plan(&a->cfg, r.ph);
+    r.manual = a->manual;
     r.last = now_ms();
-    snprintf(r.msg, sizeof r.msg, "開始しました");
+    snprintf(r.msg, sizeof r.msg, "%s", T("Started", "開始しました"));
+    fputs("\x1b[2J", stdout);
 
     for (;;) {
         long long t = now_ms();
         long long total = (long long)r.ph[r.idx].minutes * 60000LL;
         int k;
 
-        if (g_quit) return 1;
-        if (!r.paused && !r.waiting && !r.finished) r.elapsed += t - r.last;
+        if (g_quit) break;
+        if (!r.paused && !r.waiting && !r.finished) {
+            long long dt = t - r.last;
+            long long left = total - r.elapsed;
+            if (r.ph[r.idx].kind == PH_WORK && left > 0) r.work_ms += dt < left ? dt : left;
+            r.elapsed += dt;
+        }
         r.last = t;
 
         if (!r.waiting && !r.finished && r.elapsed >= total) {
             r.elapsed = total;
             if (r.ph[r.idx].kind == PH_WORK) r.done++;
-            snprintf(r.msg, sizeof r.msg, "%s #%d が終了しました", kind_name(r.ph[r.idx].kind), r.ph[r.idx].number);
+            snprintf(r.msg, sizeof r.msg, T("%s #%d finished", "%s #%d が終了しました"), kind_name(r.ph[r.idx].kind), r.ph[r.idx].number);
             if (r.idx == r.n - 1) r.finished = 1;
-            else if (manual) r.waiting = 1;
+            else if (r.manual) r.waiting = 1;
             draw_run(&r);
             ring();
             if (!r.finished && !r.waiting) run_advance(&r);
@@ -775,28 +922,156 @@ static int run_screen(const Config *cfg, int manual)
         k = wait_key(100);
         if (k == K_NONE) continue;
 
-        if (k == K_CTRL_C) return 1;
-        if (k == 'q' || k == 'Q' || k == K_ESC) return 0;
-        if (r.finished) {
-            if (k == K_ENTER) return 0;
+        if (k == K_CTRL_C) { g_quit = 1; break; }
+        if (k == 'g' || k == 'G') {
+            g_ja = !g_ja;
+            r.msg[0] = '\0';
+            fputs("\x1b[2J", stdout);
             continue;
+        }
+        if (r.finished) {
+            if (k == K_ENTER || k == 'q' || k == 'Q' || k == K_ESC) {
+                end_run(a, &r);
+                return 0;
+            }
+            continue;
+        }
+        if (k == 'q' || k == 'Q' || k == K_ESC) {
+            summary_screen(&r);
+            end_run(a, &r);
+            return g_quit ? 1 : 0;
         }
         if (k == ' ' || k == 'p') {
             if (!r.waiting) r.paused = !r.paused;
+        } else if (k == 's' || k == 'S') {
+            Config old = a->cfg;
+            int old_manual = a->manual;
+            fputs("\x1b[2J", stdout);
+            if (setup_screen(a, 1)) {
+                replan(&r, &a->cfg, a->manual);
+                snprintf(r.msg, sizeof r.msg, "%s", T("Settings applied", "設定を反映しました"));
+            } else {
+                a->cfg = old;
+                a->manual = old_manual;
+            }
+            r.last = now_ms(); /* time on the settings screen is not counted */
+            fputs("\x1b[2J", stdout);
         } else if (k == K_ENTER && r.waiting) {
             run_advance(&r);
-            snprintf(r.msg, sizeof r.msg, "次のフェーズを開始しました");
+            snprintf(r.msg, sizeof r.msg, "%s", T("Next phase started", "次のフェーズを開始しました"));
         } else if (k == 'n' || k == K_RIGHT) {
             if (r.idx == r.n - 1) {
                 r.finished = 1;
             } else {
                 run_advance(&r);
-                snprintf(r.msg, sizeof r.msg, "スキップしました");
+                snprintf(r.msg, sizeof r.msg, "%s", T("Skipped", "スキップしました"));
             }
         } else if (k == 'r' && !r.waiting) {
             r.elapsed = 0;
             r.last = now_ms();
-            snprintf(r.msg, sizeof r.msg, "このフェーズをやり直しました");
+            snprintf(r.msg, sizeof r.msg, "%s", T("Phase restarted", "このフェーズをやり直しました"));
+        }
+    }
+    end_run(a, &r); /* forced quit (Ctrl+C) */
+    return 1;
+}
+
+/* Returns 1 when editing and the changes were accepted. */
+static int setup_screen(App *a, int editing)
+{
+    a->msg[0] = '\0';
+    a->input_active = 0;
+    for (;;) {
+        int k;
+        if (g_quit) return 0;
+        draw_setup(a, editing);
+        k = wait_key(500);
+        if (k == K_NONE) continue;
+        if (k == K_CTRL_C) { g_quit = 1; return 0; }
+
+        if (a->input_active) {
+            size_t len = strlen(a->input_buf);
+            if (k == K_ENTER) {
+                commit_input(a);
+            } else if (k == K_ESC) {
+                a->input_active = 0;
+            } else if (k == K_BS) {
+                if (len > 0) a->input_buf[len - 1] = '\0';
+            } else if ((isdigit(k) || (k == ':' && a->input_kind == 1)) && len < sizeof a->input_buf - 1) {
+                a->input_buf[len] = (char)k;
+                a->input_buf[len + 1] = '\0';
+            }
+            continue;
+        }
+
+        a->msg[0] = '\0';
+        switch (k) {
+        case K_UP:
+        case 'k':
+            a->field = (a->field + F_COUNT - 1) % F_COUNT;
+            break;
+        case K_DOWN:
+        case 'j':
+            a->field = (a->field + 1) % F_COUNT;
+            break;
+        case K_LEFT:
+        case 'h':
+            adjust_field(a, -1);
+            break;
+        case K_RIGHT:
+        case 'l':
+        case ' ':
+            adjust_field(a, 1);
+            break;
+        case '-':
+            adjust_field(a, -5);
+            break;
+        case '+':
+        case '=':
+            adjust_field(a, 5);
+            break;
+        case K_PGUP:
+            a->plan_scroll -= 4;
+            break;
+        case K_PGDN:
+            a->plan_scroll += 4;
+            break;
+        case 'e':
+            if (a->field != F_MANUAL) {
+                a->input_active = 1;
+                a->input_kind = 0;
+                a->input_buf[0] = '\0';
+            }
+            break;
+        case 't':
+            a->input_active = 1;
+            a->input_kind = 1;
+            a->input_buf[0] = '\0';
+            break;
+        case K_ENTER:
+            if (editing) return 1;
+            save_settings(a);
+            run_screen(a);
+            fputs("\x1b[2J", stdout);
+            break;
+        case 'g':
+        case 'G':
+            g_ja = !g_ja;
+            fputs("\x1b[2J", stdout);
+            break;
+        case 'w':
+            snprintf(a->msg, sizeof a->msg, "%s", save_settings(a) == 0
+                     ? T("Saved to " SETTINGS_FILE, SETTINGS_FILE " に保存しました")
+                     : T("Save failed", "保存できませんでした"));
+            break;
+        case 'q':
+        case 'Q':
+        case K_ESC:
+            if (editing) return 0;
+            g_quit = 1;
+            break;
+        default:
+            break;
         }
     }
 }
@@ -805,94 +1080,21 @@ static int run_screen(const Config *cfg, int manual)
 
 int main(void)
 {
-    App app;
-    memset(&app, 0, sizeof app);
+    static App app;
     app.cfg = default_config();
+    g_ja = system_is_japanese();
+    load_settings(&app);
 
     signal(SIGINT, on_sigint);
     term_enter();
+    setup_screen(&app, 0);
+    term_leave();
+    save_settings(&app);
 
-    for (;;) {
-        int k;
-        if (g_quit) break;
-        draw_setup(&app);
-        k = wait_key(500);
-        if (k == K_NONE) continue;
-        if (k == K_CTRL_C) break;
-
-        if (app.input_active) {
-            size_t len = strlen(app.input_buf);
-            if (k == K_ENTER) {
-                commit_input(&app);
-            } else if (k == K_ESC) {
-                app.input_active = 0;
-            } else if (k == K_BS) {
-                if (len > 0) app.input_buf[len - 1] = '\0';
-            } else if ((isdigit(k) || (k == ':' && app.input_kind == 1)) && len < sizeof app.input_buf - 1) {
-                app.input_buf[len] = (char)k;
-                app.input_buf[len + 1] = '\0';
-            }
-            continue;
-        }
-
-        app.msg[0] = '\0';
-        switch (k) {
-        case K_UP:
-        case 'k':
-            app.field = (app.field + F_COUNT - 1) % F_COUNT;
-            break;
-        case K_DOWN:
-        case 'j':
-            app.field = (app.field + 1) % F_COUNT;
-            break;
-        case K_LEFT:
-        case 'h':
-            adjust_field(&app, -1);
-            break;
-        case K_RIGHT:
-        case 'l':
-        case ' ':
-            adjust_field(&app, 1);
-            break;
-        case '-':
-            adjust_field(&app, -5);
-            break;
-        case '+':
-        case '=':
-            adjust_field(&app, 5);
-            break;
-        case K_PGUP:
-            app.plan_scroll -= 4;
-            break;
-        case K_PGDN:
-            app.plan_scroll += 4;
-            break;
-        case 'e':
-            if (app.field != F_MANUAL) {
-                app.input_active = 1;
-                app.input_kind = 0;
-                app.input_buf[0] = '\0';
-            }
-            break;
-        case 't':
-            app.input_active = 1;
-            app.input_kind = 1;
-            app.input_buf[0] = '\0';
-            break;
-        case K_ENTER:
-            if (run_screen(&app.cfg, app.manual)) {
-                g_quit = 1;
-            }
-            fputs("\x1b[2J", stdout);
-            break;
-        case 'q':
-        case 'Q':
-        case K_ESC:
-            g_quit = 1;
-            break;
-        default:
-            break;
-        }
+    if (app.sum_done > 0 || app.sum_ms > 0) {
+        char sum[200];
+        fmt_summary(sum, sizeof sum, app.sum_done, app.sum_ms);
+        puts(sum);
     }
     return 0;
 }
